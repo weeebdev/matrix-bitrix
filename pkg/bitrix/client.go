@@ -251,7 +251,9 @@ func (e *Error) Error() string {
 
 func isAuthError(code string) bool {
 	switch strings.ToLower(code) {
-	case "invalid_csrf", "no_auth_found", "unauthorized", "authorization_error", "expired_token", "invalid_token", "access_denied":
+	case "invalid_csrf", "no_auth_found", "unauthorized", "authorization_error", "expired_token", "invalid_token", "access_denied",
+		// ajax.php actions (e.g. im.v2.Chat.Message.send) once the portal session is gone.
+		"invalid_authentication":
 		return true
 	}
 	return false
