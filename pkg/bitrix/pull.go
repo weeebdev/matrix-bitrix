@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -63,19 +64,35 @@ func (c *Client) NewPullClient(log zerolog.Logger, handler func(ctx context.Cont
 	return &PullClient{client: c, log: log, handler: handler}
 }
 
+// A connection only counts as healthy (and resets the backoff) after staying up this long, so a
+// server that accepts and immediately drops connections can't cause a fast reconnect loop.
+const pullStableAfter = 2 * time.Minute
+
+// pullRetryDelay is the wait before reconnect attempt n (1-based): 2, 4, 8 … seconds, capped at
+// 5 minutes, with ±20% jitter.
+func pullRetryDelay(attempt int) time.Duration {
+	base := time.Duration(1<<min(attempt, 9)) * time.Second
+	base = min(base, 5*time.Minute)
+	return base + time.Duration((rand.Float64()*0.4-0.2)*float64(base))
+}
+
 // Run connects and keeps the connection alive until ctx is cancelled.
 func (pc *PullClient) Run(ctx context.Context) {
 	attempt := 0
 	for ctx.Err() == nil {
-		err := pc.connectOnce(ctx, func() { attempt = 0 })
+		var openedAt time.Time
+		err := pc.connectOnce(ctx, func() { openedAt = time.Now() })
 		if ctx.Err() != nil {
 			return
 		}
 		if pc.OnDisconnect != nil {
 			pc.OnDisconnect(err)
 		}
+		if !openedAt.IsZero() && time.Since(openedAt) >= pullStableAfter {
+			attempt = 0
+		}
 		attempt++
-		delay := time.Duration(min(attempt*attempt, 60)) * time.Second
+		delay := pullRetryDelay(attempt)
 		pc.log.Warn().Err(err).Dur("retry_in", delay).Msg("Push connection lost")
 		select {
 		case <-time.After(delay):
@@ -167,7 +184,7 @@ func (pc *PullClient) connectOnce(ctx context.Context, onOpen func()) error {
 	header.Set("User-Agent", userAgent)
 	header.Set("Origin", pc.client.BaseURL.String())
 	conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
-		HTTPClient: &http.Client{Jar: pc.client.HTTP.Jar, Timeout: 30 * time.Second},
+		HTTPClient: &http.Client{Jar: pc.client.HTTP.Jar, Transport: pc.client.HTTP.Transport, Timeout: 30 * time.Second},
 		HTTPHeader: header,
 	})
 	if err != nil {
