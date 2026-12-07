@@ -61,8 +61,9 @@ func NewClient(baseURL string) (*Client, error) {
 		BaseURL: u,
 		SiteID:  "s1",
 		HTTP: &http.Client{
-			Jar:     jar,
-			Timeout: 60 * time.Second,
+			Jar:       jar,
+			Timeout:   60 * time.Second,
+			Transport: &rateLimitedTransport{base: http.DefaultTransport, limiter: newRateLimiter(requestRate, requestBurst)},
 		},
 	}, nil
 }
