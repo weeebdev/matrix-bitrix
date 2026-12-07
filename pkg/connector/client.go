@@ -38,6 +38,10 @@ type BitrixClient struct {
 
 	typingLock  sync.Mutex
 	typingStops map[string]context.CancelFunc
+
+	recentSyncLock    sync.Mutex
+	lastRecentSync    time.Time
+	recentSyncPending bool
 }
 
 var (
@@ -176,7 +180,7 @@ func (bc *BitrixClient) startPull(runCtx context.Context, cancel context.CancelF
 	pull := bc.client.NewPullClient(log.With().Str("component", "pull").Logger(), bc.handlePullEvent)
 	pull.OnConnect = func() {
 		bc.sendState(status.BridgeState{StateEvent: status.StateConnected})
-		go bc.syncRecentChats(runCtx)
+		bc.syncRecentChatsThrottled(runCtx)
 	}
 	pull.OnDisconnect = func(err error) {
 		msg := "push connection lost"
@@ -313,6 +317,38 @@ func (bc *BitrixClient) chatIDFor(ctx context.Context, portal *bridgev2.Portal) 
 		_ = portal.Save(ctx)
 	}
 	return meta.ChatID, nil
+}
+
+// recentSyncMinGap limits the catch-up sync (one recent-list request plus a chat info request per
+// chat) on reconnect, so a flapping push connection can't flood the portal. A sync that comes too
+// soon is postponed, not dropped, so messages missed while disconnected still arrive.
+const recentSyncMinGap = 5 * time.Minute
+
+func (bc *BitrixClient) syncRecentChatsThrottled(ctx context.Context) {
+	bc.recentSyncLock.Lock()
+	defer bc.recentSyncLock.Unlock()
+	if bc.recentSyncPending {
+		return
+	}
+	wait := time.Until(bc.lastRecentSync.Add(recentSyncMinGap))
+	bc.recentSyncPending = true
+	go func() {
+		if wait > 0 {
+			select {
+			case <-time.After(wait):
+			case <-ctx.Done():
+				bc.recentSyncLock.Lock()
+				bc.recentSyncPending = false
+				bc.recentSyncLock.Unlock()
+				return
+			}
+		}
+		bc.recentSyncLock.Lock()
+		bc.recentSyncPending = false
+		bc.lastRecentSync = time.Now()
+		bc.recentSyncLock.Unlock()
+		bc.syncRecentChats(ctx)
+	}()
 }
 
 func (bc *BitrixClient) syncRecentChats(ctx context.Context) {
