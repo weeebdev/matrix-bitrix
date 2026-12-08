@@ -156,6 +156,11 @@ func (bc *BitrixConnector) LoadUserLogin(ctx context.Context, login *bridgev2.Us
 	client.Login, client.Password = meta.Login, meta.Password
 	client.UserID = meta.UserID
 	client.SetCookies(meta.Cookies)
+	// A re-login of an existing account (bridgev2 NewLogin) reloads it without disconnecting the
+	// old client, whose re-login retries would keep using the old, rejected password.
+	if old, ok := login.Client.(*BitrixClient); ok && old != nil {
+		old.Disconnect()
+	}
 	login.Client = newBitrixClient(bc, login, client)
 	return nil
 }
