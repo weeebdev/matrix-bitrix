@@ -26,16 +26,16 @@ func testSealer(t *testing.T) *contentSealer {
 
 func TestSealRoundTrip(t *testing.T) {
 	s := testSealer(t)
-	in := &storedContent{Content: &event.MessageEventContent{MsgType: event.MsgText, Body: "секрет"}, EditHistory: []string{"v1"}}
+	in := &storedContent{Content: &event.MessageEventContent{MsgType: event.MsgText, Body: "секрет"}, EditHistory: []string{"previous version"}}
 	sealed, err := s.Seal("42/", in)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(sealed, "секрет") || strings.Contains(sealed, "v1") {
+	if strings.Contains(sealed, "секрет") || strings.Contains(sealed, "previous version") {
 		t.Fatal("sealed output contains plaintext")
 	}
 	out, err := s.Open("42/", sealed)
-	if err != nil || out.Content.Body != "секрет" || out.EditHistory[0] != "v1" {
+	if err != nil || out.Content.Body != "секрет" || out.EditHistory[0] != "previous version" {
 		t.Fatalf("round trip failed: %v %+v", err, out)
 	}
 	if _, err = s.Open("43/", sealed); err == nil {
